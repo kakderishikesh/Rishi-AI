@@ -1,106 +1,127 @@
-# Rishi AI – Intelligent Portfolio Assistant
+# Rishi AI – Intelligent Portfolio Assistant (v2)
 
-**Rishi AI** is a custom-built, interactive portfolio assistant that lets visitors, recruiters, and collaborators learn about my background, projects, and experiences through a conversational AI interface. It uses OpenAI's Assistants API (GPT-4o-mini) to deliver natural, topic-relevant responses and is fully integrated with a beautiful user friendly frontend UI.
+**Rishi AI** is a conversational portfolio assistant: visitors, recruiters, and collaborators chat with an AI that answers in first person about the owner's background, projects, and skills. This repository is the complete app — React chat UI **and** the Vercel serverless backend — published as a template. The persona prompt and knowledge base ship as **placeholders**, so you can drop in your own details and deploy your own version.
 
 ### 🔗 [Live Demo](https://rishi-ai.vercel.app)
 
----
-
-## Project Objective
-
-To create a smart, human-like assistant that acts **as Rishikesh Kakde**, not just on his behalf — responding to queries about:
-
-- Technical skills
-- Academic background
-- Work experience
-- Projects and research
-- Contact and portfolio details
-
-All in a **concise, friendly, and professional tone**.
+> **v2 (2026):** rebuilt on **OpenRouter chat completions** with a free-first model fallback chain, a version-controlled knowledge base sent in context with every request, and real token-by-token streaming. v1 used OpenAI's Assistants API; its build story is in the blog post [How I Built My Alter Ego in AI](https://medium.com/@rkakde/how-i-built-my-alter-ego-in-artificial-intelligence-8259121a7fc5).
 
 ---
 
 ## ⚙️ Tech Stack
 
-| Frontend               | Backend / API            | AI & Tools              | Analytics & Storage   |
-|------------------------|--------------------------|-------------------------|------------------------|
-| React + Vite           | Vercel Serverless API     | OpenAI Assistants API   | Supabase (Postgres)   |
-| TailwindCSS            | Moderation Guardrails     | GPT-4o-mini                  | Chart.js + Supabase   |
-| TypeScript             | Custom knowledge base     | RAG (Retrieval-Augmented) |                        |
+| Frontend               | Backend / API              | AI                          | Analytics & Storage            |
+|------------------------|----------------------------|-----------------------------|--------------------------------|
+| React + Vite           | Vercel Serverless Function | OpenRouter chat completions | Supabase (Postgres), optional  |
+| TailwindCSS v4         | SSE streaming              | Free-first model fallback   | Per-response model logging     |
+| TypeScript             | Moderation + rate limiting | Knowledge base in context   |                                |
 
 ---
 
 ## 🧩 Repository Structure
 
 ```
-/frontend        --> UI for Rishi AI (React + Tailwind)
-/frontend/api    --> Vercel serverless APIs (OpenAI + Logging)
-/chatRishiAI     --> py file to chat with the assistant in terminal
+/src          --> Chat UI (React + Tailwind)
+/src/config   --> site.ts: your name, assistant name, links, avatar
+/api          --> Vercel serverless API (chat endpoint)
+/data         --> The AI's brain: persona prompt + knowledge base (markdown templates)
+/public       --> Static assets (avatar, favicon, social preview page)
 ```
 
 ---
 
-## Features
-
-### Conversational AI
-- Hosted on OpenAI Assistants API (GPT-4o)
-- Acts in Rishikesh’s voice and tone
-- Retrieves from custom knowledge base
-- Strips all citations (like `[4:0 Source]`) for cleaner UX
-
-### UI Features
-- Markdown rendering (with link highlighting and code formatting)
-- Typing animation (word-by-word simulation)
-- Fade-in animations for messages
-- Sidebar with:
-  - GitHub / LinkedIn / Website buttons
-  - Medium blog link
-  - Disclaimer for data usage
-
----
-
-## Architecture
+## How it works
 
 ```
-+------------+      +------------------+     +--------------------+
-|   Frontend | ---> | Vercel API Layer | --> | OpenAI Assistant    |
-|  (React UI)|      |   (FastAPI)      |     | (GPT-4o + RAG)      |
-+------------+      +------------------+     +--------------------+
++------------+      +----------------------+      +---------------------------+
+|  Frontend  | ---> |  /api/chat (Vercel)  | ---> |  OpenRouter               |
+| (React UI) | SSE  |  validation, rate    |      |  1) FREE_MODELS array     |
+|  history + | <--- |  limit, moderation,  | <--- |     (falls through)       |
+|  conv UUID |      |  logging             | SSE  |  2) paid retry if all     |
++------------+      +----------------------+      |     free models fail      |
+                                                  +---------------------------+
+```
+
+1. **Stateless conversations**: the frontend holds the visible chat history and sends it (plus a client-generated conversation UUID) with every request. No server-side threads.
+2. **Knowledge in context**: `data/persona.md` (persona + rules) and `data/knowledge-base.md` (everything the AI knows) are read at cold start and sent in full as the system message. A personal knowledge base is small, so no RAG or vector store is needed: the model sees everything, every time.
+3. **Free-first model fallback**: the request carries OpenRouter's `models` priority array of free models (`google/gemma-4-31b-it:free`, `google/gemma-4-26b-a4b-it:free`). OpenRouter falls through within the request and bills only the model that answers ($0 for free models). If that whole request fails, or a free model errors mid-stream before any text is sent, a second request uses a paid safety net (`google/gemini-3.1-flash-lite`). Edit `FREE_MODELS` and `PAID_FALLBACK_MODEL` in `api/chat.ts` to change models.
+4. **Streaming**: OpenRouter's SSE stream is relayed to the browser as `{ text }` events (reasoning deltas and keep-alive comments are filtered out), so replies render token by token.
+5. **Guardrails**: input validation (role whitelist, history cap, length limits), in-memory IP rate limiting, OpenAI moderation of the newest message (fail-open), a client-side prompt-injection filter, and a 45-second timeout.
+6. **Logging (optional)**: each exchange can be saved to Supabase server-side, including `model_used`, which makes the free-vs-paid fallback rate observable.
+
+### Writing your persona
+
+`data/persona.md` is a short skeleton to build on. Prompts that hold up well with real visitors
+usually spell out a few things explicitly:
+
+- **Grounding**: answer only from the knowledge base and admit when something isn't there
+- **Scope**: what the AI should decline, and how to redirect
+- **Voice**: stay in first person and in one consistent tone, whatever format is requested
+
+---
+
+## 🚀 Make it your own
+
+1. **Identity**: edit `src/config/site.ts` (name, assistant name, tagline, links). Empty links are hidden.
+2. **Avatar**: replace `public/avatar.svg` (or point `avatarUrl` at your own image).
+3. **Persona**: fill in and expand the `[bracketed]` placeholders in `data/persona.md`.
+4. **Knowledge**: write your own `data/knowledge-base.md`. The AI only says what's written there.
+5. **Starter prompts**: edit `src/lib/starterPrompts.ts`.
+6. **Social previews**: update the titles and image URLs in `index.html` and `public/og.html`, and add your preview image to `public/`.
+
+> ⚠️ If your fork is public, your knowledge base is public too. Keep anything you wouldn't put on your website out of `data/`.
+
+---
+
+## Environment Variables
+
+Copy `.env.example` and fill it in (locally in `.env.local`, in production under Vercel → Settings → Environment Variables).
+
+| Variable | Purpose |
+|----------|---------|
+| `OPENROUTER_API_KEY` | Chat completions (required) |
+| `OPENAI_API_KEY` | Moderation endpoint only (free; fail-open if absent) |
+| `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | Server-side chat logging (skipped if unset) |
+| `CHAT_LOG_TABLE` | Supabase table for logs (default `chat_logs`) |
+| `SITE_URL` / `SITE_NAME` | Optional attribution headers sent to OpenRouter |
+
+### Chat log table (optional)
+
+```sql
+create table public.chat_logs (
+  id                  bigint generated always as identity primary key,
+  thread_id           text not null,
+  session_id          text,
+  message_index       integer not null,
+  user_message        text not null,
+  ai_response         text not null,
+  model_used          text,
+  used_starter_prompt boolean not null default false,
+  timestamp           timestamptz not null default now()
+);
+
+-- Only the server (service-role key) writes; no public access.
+alter table public.chat_logs enable row level security;
 ```
 
 ---
 
-## Challenges & Fixes
+## Getting Started
 
-| Problem | Fix |
-|--------|-----|
-| Citations like `[4:0 Source]` polluting responses | Server-side regex stripping before displaying and saving |
-| Markdown links not clickable | Integrated `react-markdown` with custom `a` tag rendering |
-| OpenAI moderation filtering user prompts | Used `/api/moderate.ts` and guardrails with fallback messages |
-| Supabase logs misclassifying starter prompts | Added logic to check against valid prompts and assign accurately |
-| Admin dashboard risk of exposure | Built as a separate local-only Vite app |
-| Preview image not showing Open Graph | Customized `index.html` with Open Graph and Twitter meta tags |
-| Vercel deployment failed to show previews | Fixed with `vercel.json` header rules and proper CDN hosting of image |
-| Sidebar lacked branding | Added avatar, GitHub/LinkedIn buttons, and a disclaimer |
+```bash
+npm install
 
----
+# UI only (the /api function is not served by Vite)
+npm run dev
 
-## Deployment Notes
+# Full stack locally: UI + /api/chat
+npx vercel dev
+```
 
-- Frontend deployed on [Vercel](https://vercel.com)
-- Serverless backend APIs hosted in `/api`
+Deploy by importing the repo into Vercel (framework preset: Vite) and setting the environment variables above.
 
 ---
 
 ## Data Policy
 
-Rishi AI may log anonymized user queries and responses for continuous improvement. Sensitive or unrelated queries are filtered using OpenAI's Moderation API and custom guardrails.
-
----
-
-## 📬 Contact
-
-- 📧 Email: rishikesh.kakde59@gmail.com
-- 🌐 Website: [rishikeshkakde.framer.website](https://rishikeshkakde.framer.website)
-- 💼 LinkedIn: [linkedin.com/in/rishikeshkakde](https://linkedin.com/in/rishikeshkakde)
-- 🧠 Medium Blog: [How I Built by Alter Ego in AI](https://medium.com/@rkakde/how-i-built-my-alter-ego-in-artificial-intelligence-8259121a7fc5)
+Deployments of this app may log user queries and responses for improvement. Inputs are screened with OpenAI's Moderation API and custom guardrails.
